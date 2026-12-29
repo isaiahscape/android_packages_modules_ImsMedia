@@ -471,28 +471,22 @@ void ImsMediaVideoSource::onCameraFrame(AImage* pImage)
             return;
         }
 
-        int32_t width = 0, height = 0, ylen = 0, uvlen = 0, result = 0;
-        uint8_t *yPlane = nullptr, *uvPlane = nullptr;
+        int32_t width = 0, height = 0, ylen = 0, ulen = 0, vlen = 0, result = 0;
+        int32_t yStride = 0, uvStride = 0, uvPixelStride = 0;
+        uint8_t *yPlane = nullptr, *uPlane = nullptr, *vPlane = nullptr;
         if (AImage_getWidth(pImage, &width) != AMEDIA_OK ||
                 AImage_getHeight(pImage, &height) != AMEDIA_OK ||
                 AImage_getPlaneData(pImage, 0, &yPlane, &ylen) != AMEDIA_OK ||
-                AImage_getPlaneData(pImage, 1, &uvPlane, &uvlen) != AMEDIA_OK ||
-                yPlane == nullptr || uvPlane == nullptr || ylen < 0 || uvlen < 0)
+                AImage_getPlaneData(pImage, 1, &uPlane, &ulen) != AMEDIA_OK ||
+                AImage_getPlaneData(pImage, 2, &vPlane, &vlen) != AMEDIA_OK ||
+                AImage_getPlaneRowStride(pImage, 0, &yStride) != AMEDIA_OK ||
+                AImage_getPlaneRowStride(pImage, 1, &uvStride) != AMEDIA_OK ||
+                AImage_getPlanePixelStride(pImage, 1, &uvPixelStride) != AMEDIA_OK ||
+                width <= 0 || height <= 0 || width > std::numeric_limits<uint16_t>::max() ||
+                height > std::numeric_limits<uint16_t>::max() || ylen <= 0 || ulen <= 0 ||
+                vlen <= 0 || yStride <= 0 || uvStride <= 0 || uvPixelStride <= 0)
         {
             IMLOGE0("[onCameraFrame] invalid image planes");
-            AMediaCodec_queueInputBuffer(mCodec, index, 0, 0, 0, 0);
-            return;
-        }
-
-        const size_t imageSize = static_cast<size_t>(ylen) + static_cast<size_t>(uvlen);
-        const uint64_t rawYSize = static_cast<uint64_t>(width) * height;
-        if (width <= 0 || height <= 0 || rawYSize > static_cast<uint32_t>(ylen) ||
-                rawYSize / 2 > static_cast<uint32_t>(uvlen) ||
-                width > std::numeric_limits<uint16_t>::max() ||
-                height > std::numeric_limits<uint16_t>::max())
-        {
-            IMLOGE4("[onCameraFrame] invalid image size[%dx%d, Y:%d, UV:%d]", width, height,
-                    ylen, uvlen);
             AMediaCodec_queueInputBuffer(mCodec, index, 0, 0, 0, 0);
             return;
         }
@@ -500,28 +494,31 @@ void ImsMediaVideoSource::onCameraFrame(AImage* pImage)
         size_t queuedSize = 0;
         if (mWidth > mHeight)  // landscape mode, copy without rotate
         {
-            if (imageSize > buffCapacity)
-            {
-                result = -1;
-            }
-            else
-            {
-                memcpy(encoderBuf, yPlane, static_cast<size_t>(ylen));
-                memcpy(encoderBuf + ylen, uvPlane, static_cast<size_t>(uvlen));
-                queuedSize = imageSize;
-            }
+            result = ImsMediaImageRotate::YUV420_888_ToNv12(encoderBuf, buffCapacity, mCodecStride,
+                    yPlane, uPlane, vPlane, ylen, std::min(ulen, vlen), yStride, uvStride,
+                    uvPixelStride, width, height);
+            queuedSize = static_cast<size_t>(mCodecStride) * height * 3 / 2;
         }
         else
         {
-            int32_t facing, sensorOrientation;
+            // The rotation needs an NV12 image without padding.
+            const size_t ySize = static_cast<size_t>(width) * height;
+            mCameraFrame.resize(ySize + ySize / 2);
+            result = ImsMediaImageRotate::YUV420_888_ToNv12(mCameraFrame.data(),
+                    mCameraFrame.size(), width, yPlane, uPlane, vPlane, ylen, std::min(ulen, vlen),
+                    yStride, uvStride, uvPixelStride, width, height);
+            uint8_t* y = mCameraFrame.data();
+            uint8_t* uv = y + ySize;
+
+            int32_t facing = kCameraFacingFront, sensorOrientation = 0;
             mCamera->GetSensorOrientation(mCameraId, &facing, &sensorOrientation);
 
-            switch (facing)
+            switch (result == 0 ? facing : -1)
             {
                 case ACAMERA_LENS_FACING_FRONT:
                 {
                     result = ImsMediaImageRotate::YUV420_SP_Rotate270(
-                            encoderBuf, buffCapacity, mCodecStride, yPlane, uvPlane, width, height);
+                            encoderBuf, buffCapacity, mCodecStride, y, uv, width, height);
                     queuedSize = static_cast<size_t>(mCodecStride) * width * 3 / 2;
                 }
                 break;
@@ -529,23 +526,21 @@ void ImsMediaVideoSource::onCameraFrame(AImage* pImage)
                 case ACAMERA_LENS_FACING_BACK:
                 {
                     result = ImsMediaImageRotate::YUV420_SP_Rotate90(
-                            encoderBuf, buffCapacity, mCodecStride, yPlane, uvPlane, width, height);
+                            encoderBuf, buffCapacity, mCodecStride, y, uv, width, height);
                     queuedSize = static_cast<size_t>(mCodecStride) * width * 3 / 2;
                 }
                 break;
 
                 case ACAMERA_LENS_FACING_EXTERNAL:
                 {
-                    if (rawYSize + rawYSize / 2 > buffCapacity)
+                    if (mCameraFrame.size() > buffCapacity)
                     {
                         result = -1;
                     }
                     else
                     {
-                        memcpy(encoderBuf, yPlane, static_cast<size_t>(rawYSize));
-                        memcpy(encoderBuf + rawYSize, uvPlane,
-                                static_cast<size_t>(rawYSize / 2));
-                        queuedSize = static_cast<size_t>(rawYSize + rawYSize / 2);
+                        memcpy(encoderBuf, y, mCameraFrame.size());
+                        queuedSize = mCameraFrame.size();
                     }
                 }
                 break;
@@ -556,7 +551,7 @@ void ImsMediaVideoSource::onCameraFrame(AImage* pImage)
             }
         }
 
-        IMLOGD_PACKET1(IM_PACKET_LOG_VIDEO, "[onCameraFrame] queue buffer size[%zu]", imageSize);
+        IMLOGD_PACKET1(IM_PACKET_LOG_VIDEO, "[onCameraFrame] queue buffer size[%zu]", queuedSize);
 
         if (result == 0 && queuedSize > 0 && queuedSize <= buffCapacity)
         {

@@ -15,6 +15,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <vector>
 #include <ImsMediaImageRotate.h>
 
 class ImsMediaImageRotateTest : public ::testing::Test
@@ -303,4 +304,54 @@ TEST_F(ImsMediaImageRotateTest, FlipRejectsInvalidLayoutsWithoutWriting)
     {
         EXPECT_EQ(byte, 0x5a);
     }
+}
+
+namespace
+{
+const std::vector<uint8_t> kNv12Image = {
+        0, 1, 2, 3, 10, 11, 12, 13, 20, 21, 22, 23, 30, 31, 32, 33,  // Y
+        80, 90, 81, 91, 82, 92, 83, 93};                             // UV
+}  // namespace
+
+TEST_F(ImsMediaImageRotateTest, ToNv12AcceptsInterleavedPlanesEndingAtTheLastSample)
+{
+    std::vector<uint8_t> source = kNv12Image;
+    std::vector<uint8_t> output(24, 0);
+    // AImage reports 7 bytes for an 8 byte interleaved chroma plane.
+    EXPECT_EQ(ImsMediaImageRotate::YUV420_888_ToNv12(output.data(), output.size(), 4,
+                      source.data(), source.data() + 16, source.data() + 17, 16, 7, 4, 4, 2, 4, 4),
+            0);
+    EXPECT_EQ(output, kNv12Image);
+    EXPECT_EQ(ImsMediaImageRotate::YUV420_888_ToNv12(output.data(), output.size(), 4,
+                      source.data(), source.data() + 16, source.data() + 17, 16, 6, 4, 4, 2, 4, 4),
+            -1);
+}
+
+TEST_F(ImsMediaImageRotateTest, ToNv12RemovesPaddingAndSwapsNv21)
+{
+    const uint8_t p = 0xee;
+    std::vector<uint8_t> y = {
+            0, 1, 2, 3, p, p, 10, 11, 12, 13, p, p, 20, 21, 22, 23, p, p, 30, 31, 32, 33};
+    std::vector<uint8_t> vu = {90, 80, 91, 81, p, p, 92, 82, 93, 83};
+    std::vector<uint8_t> output(24, 0);
+    EXPECT_EQ(ImsMediaImageRotate::YUV420_888_ToNv12(output.data(), output.size(), 4, y.data(),
+                      vu.data() + 1, vu.data(), y.size(), 9, 6, 6, 2, 4, 4),
+            0);
+    EXPECT_EQ(output, kNv12Image);
+}
+
+TEST_F(ImsMediaImageRotateTest, ToNv12HandlesPlanarInputAndPaddedOutput)
+{
+    std::vector<uint8_t> y(kNv12Image.begin(), kNv12Image.begin() + 16);
+    std::vector<uint8_t> u = {80, 81, 82, 83}, v = {90, 91, 92, 93};
+    std::vector<uint8_t> output(36, 0);
+    EXPECT_EQ(ImsMediaImageRotate::YUV420_888_ToNv12(output.data(), output.size(), 6, y.data(),
+                      u.data(), v.data(), 16, 4, 4, 2, 1, 4, 4),
+            0);
+    const std::vector<uint8_t> expected = {0, 1, 2, 3, 0, 0, 10, 11, 12, 13, 0, 0, 20, 21, 22, 23,
+            0, 0, 30, 31, 32, 33, 0, 0, 80, 90, 81, 91, 0, 0, 82, 92, 83, 93, 0, 0};
+    EXPECT_EQ(output, expected);
+    EXPECT_EQ(ImsMediaImageRotate::YUV420_888_ToNv12(output.data(), 35, 6, y.data(), u.data(),
+                      v.data(), 16, 4, 4, 2, 1, 4, 4),
+            -1);
 }

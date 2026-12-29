@@ -18,6 +18,7 @@
 #define IMSMEDIA_VIDEO_SOURCE_H_INCLUDED
 
 #include <string>
+#include <vector>
 #include <ImsMediaVideoUtil.h>
 #include <ImsMediaDefine.h>
 #include <android/native_window.h>
@@ -157,6 +158,7 @@ private:
     AMediaCodec* mCodec;
     AMediaFormat* mFormat;
     ANativeWindow* mImageReaderSurface;
+    std::vector<uint8_t> mCameraFrame;
     AImageReader* mImageReader;
     ImsMediaMutex mMutex;
     pthread_t mPauseImageThread;

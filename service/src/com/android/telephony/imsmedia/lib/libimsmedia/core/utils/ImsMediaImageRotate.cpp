@@ -16,6 +16,50 @@
 
 #include "ImsMediaImageRotate.h"
 #include <ImsMediaTrace.h>
+#include <string.h>
+
+int ImsMediaImageRotate::YUV420_888_ToNv12(uint8_t* pOutBuffer, size_t nOutBufSize,
+        size_t nOutStride, const uint8_t* pY, const uint8_t* pU, const uint8_t* pV, size_t nYLen,
+        size_t nUVLen, size_t nYStride, size_t nUVStride, size_t nUVPixelStride, uint16_t nWidth,
+        uint16_t nHeight)
+{
+    if (pOutBuffer == nullptr || pY == nullptr || pU == nullptr || pV == nullptr || nWidth == 0 ||
+            nHeight == 0 || nWidth % 2 != 0 || nHeight % 2 != 0 || nOutStride < nWidth ||
+            nOutStride % 2 != 0 || nYStride < nWidth || nUVPixelStride == 0)
+    {
+        IMLOGE2("Invalid image size[%ux%u]", nWidth, nHeight);
+        return -1;
+    }
+
+    const size_t uvWidth = nWidth / 2;
+    const size_t uvHeight = nHeight / 2;
+    const size_t uvRowLen = nUVPixelStride * (uvWidth - 1) + 1;
+    if (nUVStride < uvRowLen || nYLen < nYStride * (nHeight - 1) + nWidth ||
+            nUVLen < nUVStride * (uvHeight - 1) + uvRowLen ||
+            nOutBufSize < nOutStride * nHeight + nOutStride * uvHeight)
+    {
+        IMLOGE3("Invalid plane length[Y:%zu, UV:%zu] or buffer size[%zu]", nYLen, nUVLen,
+                nOutBufSize);
+        return -1;
+    }
+
+    for (size_t y = 0; y < nHeight; y++)
+    {
+        memcpy(pOutBuffer + y * nOutStride, pY + y * nYStride, nWidth);
+    }
+
+    uint8_t* pOutUV = pOutBuffer + nOutStride * nHeight;
+    for (size_t y = 0; y < uvHeight; y++)
+    {
+        for (size_t x = 0; x < uvWidth; x++)
+        {
+            pOutUV[y * nOutStride + x * 2] = pU[y * nUVStride + x * nUVPixelStride];
+            pOutUV[y * nOutStride + x * 2 + 1] = pV[y * nUVStride + x * nUVPixelStride];
+        }
+    }
+
+    return 0;
+}
 
 void ImsMediaImageRotate::YUV420_Planar_Rotate90_Flip(
         uint8_t* pbDst, uint8_t* pbSrc, uint16_t nSrcWidth, uint16_t nSrcHeight)

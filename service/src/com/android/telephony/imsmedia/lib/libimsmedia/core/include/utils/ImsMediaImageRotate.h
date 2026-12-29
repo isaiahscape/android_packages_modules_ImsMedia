@@ -24,6 +24,32 @@ class ImsMediaImageRotate
 {
 public:
     /**
+     * @brief Copies a YUV_420_888 image into an NV12 buffer with the given row stride.
+     *
+     * The planes may be padded, planar or interleaved in either order. As in AImage and
+     * android.media.Image, the plane lengths only reach the last sample, so an interleaved chroma
+     * plane is one byte shorter than width * height / 2.
+     *
+     * @param pOutBuffer Pointer to output buffer with size nOutStride*nHeight*1.5.
+     * @param nOutBufSize size of output buffer.
+     * @param nOutStride Row stride of the output image >= nWidth.
+     * @param pY, pU, pV First sample of each plane.
+     * @param nYLen Length of the Y plane.
+     * @param nUVLen Length of the shorter one of the U and V planes.
+     * @param nYStride Row stride of the Y plane.
+     * @param nUVStride Row stride of the U and V planes.
+     * @param nUVPixelStride Distance between two samples in a row of the U and V planes.
+     * @param nWidth Image width.
+     * @param nHeight Image height.
+     *
+     * @return -1 on error and 0 on success.
+     */
+    static int YUV420_888_ToNv12(uint8_t* pOutBuffer, size_t nOutBufSize, size_t nOutStride,
+            const uint8_t* pY, const uint8_t* pU, const uint8_t* pV, size_t nYLen, size_t nUVLen,
+            size_t nYStride, size_t nUVStride, size_t nUVPixelStride, uint16_t nWidth,
+            uint16_t nHeight);
+
+    /**
      * @brief Rotates YUVImage_420_Planar Image by 90 degrees and flips.
      * Supports input row stride equal to width.
      *
